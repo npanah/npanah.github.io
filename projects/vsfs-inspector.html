@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Read-Only VSFS Inspector — Nazanin Panah</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <nav>
+        <a class="brand" href="../index.html">Nazanin Panah</a>
+        <div class="links">
+          <a href="../index.html#projects">Projects</a>
+          <a href="../index.html#skills">Skills</a>
+          <a href="https://github.com/npanah">GitHub</a>
+          <a href="mailto:nhp.panah@gmail.com">Email</a>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section>
+      <h1>Read-Only VSFS Inspector</h1>
+      <p class="meta">C11 • Operating Systems • File System Consistency • Valgrind</p>
+      <p class="lead">
+        A command-line tool that inspects raw Very Simple File System (VSFS) disk images and detects metadata inconsistencies without modifying the original image.
+      </p>
+      <div class="actions">
+        <a class="btn primary" href="https://github.com/npanah/vsfs-inspector">View Source on GitHub</a>
+        <a class="btn" href="../index.html">Back to Portfolio</a>
+      </div>
+    </section>
+
+    <section>
+      <h2>Problem and Project Scope</h2>
+      <p>
+        File systems depend on several separate metadata structures to keep track of files, directories, and allocated storage. If a system crashes while updating these structures, they can become inconsistent. For example, a block may be marked as allocated even though no inode references it, or a directory entry may point to an inode that is no longer in use.
+      </p>
+      <p>
+        For my CSC 139 Operating System Principles course at Sacramento State, I completed a read-only inspector that analyzes a 64 KB VSFS disk image and reports these inconsistencies. The challenge was to interpret raw binary data, traverse nested directories safely, and compare information across multiple file system structures.
+      </p>
+
+      <h3>My Implementation</h3>
+      <p>I completed five inspection functions in the provided statimg.c scaffold:</p>
+      <ul>
+        <li><code>validate_superblock()</code> — validates the file system format and geometry.</li>
+        <li><code>check_block_ptr()</code> — detects invalid, unmarked, and duplicate block references.</li>
+        <li><code>print_inode_blocks()</code> — displays direct and single-indirect block pointers.</li>
+        <li><code>walk_dir()</code> — recursively traverses directories and counts actual inode references.</li>
+        <li><code>check_all_inodes_and_blocks()</code> — compares inode metadata, allocation bitmaps, block ownership, and link counts.</li>
+      </ul>
+      <p>
+        I also added a file-size validation check to reject truncated disk images.
+      </p>
+
+      <h3>Provided Scaffold</h3>
+      <p>
+        Dr. Daryl Posnett provided the original statimg.c scaffold, file system context structure, block-reading and bitmap helpers, main program orchestration, vsfs.h, Makefile, eight test images, and implementation guidance. My work focused on completing the inspection logic within that provided architecture.
+      </p>
+      <p>
+        The course materials are published with the instructor's explicit permission.
+      </p>
+    </section>
+
+    <section>
+      <h2>Architecture and Technical Decisions</h2>
+
+      <h3>On-Disk Layout</h3>
+      <p>
+        The VSFS image contains 64 blocks of 1,024 bytes each. The inspector uses the file system structures defined in the provided vsfs.h header to interpret the image.
+      </p>
+
+      <pre>Block 0     : Superblock
+Block 1     : Inode bitmap
+Block 2     : Data bitmap
+Blocks 3-6  : Inode table (64 inodes)
+Blocks 7-63 : Data region (57 blocks)</pre>
+
+      <h3>Three-Phase Inspection</h3>
+
+      <pre>Raw VSFS Disk Image
+        |
+        v
+1. Load and Validate
+   - Validate superblock
+   - Check image size
+   - Load bitmaps and inode table
+        |
+        v
+2. Directory Traversal
+   - Walk from root inode
+   - Count inode references
+   - Detect dangling entries and cycles
+        |
+        v
+3. Consistency Checks
+   - Validate block ownership
+   - Compare allocation bitmaps
+   - Check link counts and orphan inodes
+   - Detect leaked blocks
+        |
+        v
+   STATUS clean or STATUS corrupt</pre>
+
+      <h3>Separating Directory Traversal and Block Ownership</h3>
+      <p>
+        Multiple directory entries can reference the same inode through hard links. Counting block ownership during directory traversal would incorrectly report a duplicate block when the same file appears under two different paths.
+      </p>
+      <p>
+        Following the provided architecture, my implementation counts directory references during traversal but checks block ownership separately, once per allocated inode. This preserves valid hard links while still detecting genuinely duplicated block references.
+      </p>
+
+      <h3>Safe Recursive Traversal</h3>
+      <p>
+        Directory entries must be validated before accessing their target inodes. The traversal counts valid references from both the current-directory entry (.) and parent-directory entry (..), but does not recurse into them.
+      </p>
+      <p>
+        A visited-directory array records directories that have already been entered. If a corrupted directory points back to an already visited directory, the inspector reports a directory cycle instead of continuing recursively.
+      </p>
+
+      <h3>Direct and Indirect Block Pointers</h3>
+      <p>
+        Each inode contains eight direct block pointers and one single-indirect pointer. The indirect block stores additional block addresses and must itself be counted as allocated storage.
+      </p>
+      <p>
+        My implementation checks pointer boundaries before reading an indirect block and validates both the indirect block itself and its nonzero pointers. This prevents out-of-range indirect-block reads and ensures that allocation and ownership checks include the pointer block.
+      </p>
+
+      <pre>Example: /docs/big.bin (inode 3)
+
+Direct pointers:
+  Blocks 10-17
+
+Indirect pointer:
+  Block 18
+    |-- Block 19
+    |-- Block 20
+
+Block 18 must also be counted as allocated.</pre>
+
+      <h3>Read-Only Design</h3>
+      <p>
+        The program opens disk images using binary read-only mode. It reports corruption rather than attempting repairs. This makes it possible to inspect an inconsistent image without changing its contents or introducing further metadata changes.
+      </p>
+    </section>
+
+    <section>
+      <h2>Verification and Debugging</h2>
+
+      <h3>Testing Strategy</h3>
+      <p>
+        I used the instructor-provided disk images to test clean file systems and individual corruption scenarios. Compilation used GCC with strict C11 compiler warnings enabled.
+      </p>
+
+      <pre>make
+./statimg test_imgs/clean.img
+./statimg test_imgs/bad_magic.img
+./statimg test_imgs/cycle.img
+make test</pre>
+
+      <h3>Debugging a Truncated Disk Image</h3>
+      <p>
+        During testing, I created a truncated version of the clean disk image containing only 32,768 bytes instead of the required 65,536 bytes.
+      </p>
+
+      <pre>head -c 32768 test_imgs/clean.img > truncated.img
+./statimg truncated.img</pre>
+
+      <p>
+        The program initially reported STATUS clean and returned exit status 0. The metadata and referenced blocks needed for that image were still readable, so the existing consistency checks did not detect that part of the disk image was missing.
+      </p>
+      <p>
+        I addressed this by checking the total file length after validating the superblock. The program seeks to the end of the image and compares its length against the expected file system size.
+      </p>
+
+      <pre><code>if (fseek(ctx.fp, 0, SEEK_END) != 0 ||
+    ftell(ctx.fp) &lt; (long)ctx.sb.total_blocks * VSFS_BLOCK_SIZE) {
+    fprintf(stderr, "statimg: truncated or unreadable image\n");
+    fclose(ctx.fp);
+    return 2;
+}</code></pre>
+
+      <p>
+        After recompiling and repeating the test, the program correctly rejected the truncated image.
+      </p>
+
+      <pre>statimg: truncated or unreadable image</pre>
+
+      <p>
+        The corrected program returned exit status 2. This demonstrated why validating metadata alone is not sufficient: the physical image must also satisfy the expected size requirements.
+      </p>
+    </section>
+
+    <section>
+      <h2>Results and Concrete Evidence</h2>
+
+      <h3>Clean Image Output</h3>
+      <pre>SUPERBLOCK blocks=64 inodes=64 data_start=7 data_blocks=57
+ENTRY path=/a.txt inode=1 type=FILE size=120 links=2 blocks=[8]
+ENTRY path=/docs inode=2 type=DIR size=128 links=2 blocks=[9]
+ENTRY path=/docs/a_link.txt inode=1 type=FILE size=120 links=2 blocks=[8]
+ENTRY path=/docs/big.bin inode=3 type=FILE size=10240 links=1 blocks=[10,11,12,13,14,15,16,17,18,19,20] indirect=18
+STATUS clean</pre>
+
+      <p>
+        The output shows that /a.txt and /docs/a_link.txt correctly share inode 1. It also demonstrates that the inspector expands the indirect pointer for /docs/big.bin without reporting a false duplicate-block error.
+      </p>
+
+      <h3>Directory Cycle Detection</h3>
+      <p>
+        When inspecting the provided corrupted cycle image, the program detected a directory entry pointing back to the root inode.
+      </p>
+
+      <pre>ERROR dir_cycle path=/docs/loop inode=0</pre>
+
+      <h3>Official Instructor Test Results</h3>
+
+      <article class="card">
+        <h3>13/13 Tests Passed — 100/100</h3>
+        <p class="meta">Instructor evaluation • December 8, 2026</p>
+        <pre>submission_check  PASS
+compile           PASS
+clean_image       PASS
+bad_magic         PASS
+leak_block        PASS
+unmarked_block    PASS
+dup_block         PASS
+dir_links         PASS
+orphan_inode      PASS
+dir_cycle         PASS
+invalid_args      PASS
+missing_file      PASS
+valgrind          PASS</pre>
+        <p>
+          The instructor confirmed that the implementation passed all 13 tests, handled command-line errors correctly, detected the required file system inconsistencies, and passed Valgrind memory verification.
+        </p>
+      </article>
+    </section>
+
+    <section>
+      <h2>Limitations and Future Improvements</h2>
+      <p>
+        The inspector is designed specifically for the fixed-size VSFS format used in the course. It detects and reports inconsistencies but does not repair corrupted images.
+      </p>
+      <p>
+        The current implementation traverses directory entries stored in direct blocks while expanding indirect pointers for block reporting and consistency checks. A future improvement would be to extend directory traversal to entries stored in indirect blocks.
+      </p>
+      <p>
+        I would also add support for variable-sized disk images and expand the test suite to include images with multiple simultaneous inconsistencies.
+      </p>
+    </section>
+
+    <section>
+      <h2>Source Code and Documentation</h2>
+      <p>
+        The public repository contains the completed implementation, instructor-provided scaffold and test images, build instructions, example output, and official test results.
+      </p>
+      <div class="actions">
+        <a class="btn primary" href="https://github.com/npanah/vsfs-inspector">View GitHub Repository</a>
+        <a class="btn" href="https://github.com/npanah/vsfs-inspector/blob/main/README.md">Read Documentation</a>
+        <a class="btn" href="../index.html">Back to Portfolio</a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      © 2026 Nazanin Panah • <a href="https://github.com/npanah">GitHub</a> • <a href="mailto:nhp.panah@gmail.com">nhp.panah@gmail.com</a>
+    </div>
+  </footer>
+</body>
+</html>
